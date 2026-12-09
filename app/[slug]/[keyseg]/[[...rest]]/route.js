@@ -24,9 +24,11 @@ const {data:srcs}=await db.from('source_urls').select('*').eq('api_id',api.id).e
 const {data:cfg}=await db.from('response_configs').select('*').eq('api_id',api.id).maybeSingle();
 const tk=cfg?.filtering_enabled&&cfg.response_format?.inject?await tokens(key.id):{};
 const q=new URL(req.url).searchParams;const body=['GET','DELETE'].includes(api.http_method)?undefined:await req.text();
-for(const s of srcs||[]){const now=new Date().toISOString();try{const u=new URL(s.url);q.forEach((v,k)=>u.searchParams.set(k,v));
+for(const s of srcs||[]){const now=new Date().toISOString();try{
+let raw=s.url;const ph=/\{q\}|%7Bq%7D/i.test(raw);if(ph)raw=raw.replace(/\{q\}|%7Bq%7D/gi,encodeURIComponent(q.get('q')??''));
+const u=new URL(raw);q.forEach((v,k)=>{if(!(ph&&k==='q'))u.searchParams.set(k,v)});
 const h={...(api.required_headers||{}),...(s.auth_headers_enc?JSON.parse(decrypt(s.auth_headers_enc)):{})};
-const r=await safeFetch(u.toString(),{method:api.http_method,headers:h,body});if(r.status>=500||(r.status>=300&&r.status<400))throw new Error('bad');
+const r=await safeFetch(u.toString(),{method:api.http_method,headers:h,body,cache:'no-store'});if(r.status>=500||(r.status>=300&&r.status<400))throw new Error('bad');
 const data=JSON.parse(await r.text());await db.from('source_urls').update({last_success_at:now,last_checked_at:now}).eq('id',s.id);
 return fin(NextResponse.json(shape(data,cfg,tk),{status:r.status}),'success',{source_id:s.id})}
 catch{await db.from('source_urls').update({last_failure_at:now,last_checked_at:now,failure_count:(s.failure_count||0)+1}).eq('id',s.id)}}
